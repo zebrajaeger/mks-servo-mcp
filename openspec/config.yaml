@@ -1,20 +1,41 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
-
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+context: |
+  Projektsprache ist Deutsch; Codebezeichner und MCP-Toolnamen sind Englisch.
+  README.md ist Englisch, README_de.md Deutsch; beide bleiben fachlich parallel.
+  Technik: Node.js ab 24, npm mit Lockdatei, striktes TypeScript/ESM, Vitest und
+  offizielles TypeScript-MCP-SDK. MCP ausschließlich lokal über stdio; keine
+  HTTP-/HTTPS-Listener. stdout nur MCP, Diagnose nach stderr, Import ohne Seiteneffekte.
+  Aktuell nur Projektfundament ohne Motorwerkzeuge und serielle Kommunikation.
+  Geplant: zunächst zwei MKS Servo 42D am ZK-U485, später 57D. Geräteversorgung
+  12–24 V separat; Firmware unbekannt und ungeprüft. Hardwarevalidierung zunächst
+  unter Windows; Software-Gates für Windows, Linux und macOS mit Node.js 24.
+  Red–Green–Refactor ist verbindlich: erwarteten Testfehler vor Implementierung
+  belegen, minimal implementieren, bei grünen Tests refaktorieren.
+  Standardtests und CI sind hardwarefrei. Hardwaretests brauchen separaten Aufruf
+  und ausdrückliche Nutzerfreigabe; niemals implizit Ports öffnen oder Motoren bewegen.
+  Reihenfolge: projektfundament -> serielle-geraetekommunikation ->
+  mcp-basissteuerung -> erweiterte-geraetekontrolle. Abhängigkeiten explizit nennen.
+  Paketname und Lizenz offen; keine automatische Veröffentlichung.
+rules:
+  proposal:
+    - Deutsche Fachtexte; englische Strukturüberschriften der Vorlage erhalten.
+    - Abhängigkeiten zu Changes und Fähigkeiten ausdrücklich nennen, auch wenn keine bestehen.
+    - Ziele, Nicht-Ziele sowie verfügbare und geplante Funktionen klar trennen.
+    - Hardwareannahmen, Firmwareunsicherheit und nötige Freigaben benennen.
+  design:
+    - Entscheidungen und Fachtexte auf Deutsch formulieren.
+    - Change-Abhängigkeiten, kompatible Abhängigkeiten und Lockdatei berücksichtigen.
+    - Hardwarefreie Tests, Paketgrenze und stdio-only begründen; Hardwareannahmen kennzeichnen.
+    - Red–Green–Refactor und passende Akzeptanzprüfung für statische Änderungen vorsehen.
+  specs:
+    - Deutsche Titel und Fachtexte; Requirement, Scenario, SHALL, WHEN und THEN erhalten.
+    - Testbare Szenarien mit eindeutigen Ergebnissen und hardwarefreien Standardfällen schreiben.
+    - Hardwarefälle ausdrücklich separat und freigabepflichtig kennzeichnen; Annahmen nicht als geprüft darstellen.
+    - Fähigkeits- und Change-Abhängigkeiten ausdrücklich berücksichtigen.
+  tasks:
+    - Aufgaben auf Deutsch und in expliziter Abhängigkeitsreihenfolge formulieren.
+    - Für Verhalten erst Rot mit erwarteter Fehlerausführung, dann Grün, dann Refactoring aufführen.
+    - Für Dokumentation und Konfiguration konkrete Akzeptanzprüfungen vorsehen.
+    - Hardwarefreie Tests, Typprüfung, Build und isolierten Pakettest vorsehen; Hardwaretests separat mit Freigabe.
+    - Keine implizite Veröffentlichung oder Vorwegnahme abhängiger Folgechanges.
