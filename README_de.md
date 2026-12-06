@@ -4,15 +4,16 @@
 
 ## Projektstatus
 
-Dies ist ein hardwarefreies Projektfundament, noch keine Motorsteuerung. Verfügbar:
+Dies ist ein stdio-MCP-Fundament mit separatem lesendem Treiber, noch keine Motorsteuerung. Verfügbar:
 ein lokaler MCP-Server **ausschließlich über stdio**, MCP-Initialisierung, sauberes
 Beenden bei stdin-EOF oder Beendigungssignalen, `--help` und eindeutige Fehler bei
-nicht unterstützten CLI-Argumenten. Es gibt **keine Motorwerkzeuge**, seriellen
-Verbindungen oder HTTP-/HTTPS-Listener. Diagnose geht nach stderr; stdout bleibt
+nicht unterstützten CLI-Argumenten. Es gibt **keine MCP-Motorwerkzeuge** oder
+HTTP-/HTTPS-Listener. Der separate Treiber bietet explizite serielle Verbindungen
+und lesende Telemetrie; der MCP-Start öffnet keinen seriellen Port. Diagnose geht nach stderr; stdout bleibt
 MCP vorbehalten (außer ausdrücklich angeforderter Hilfe). Der Import der
 Serverfabrik startet keinen Prozess und öffnet keinen Port.
 
-Geplant, nicht implementiert: serielle Gerätekommunikation, Telemetrie,
+Geplant, nicht implementiert: MCP-Telemetriewerkzeuge,
 Basissteuerung und erweiterte Gerätekonfiguration. Die Planung liegt in
 `openspec/changes/`.
 
@@ -77,8 +78,67 @@ Hardwarevalidierung ist zunächst unter Windows geplant. Die Software zielt auf
 Windows, Linux und macOS; CI validiert weder Adaptertreiber noch Verdrahtung,
 Firmware oder Bewegung. Ohne ausdrückliche Nutzerfreigabe für die konkrete Aktion
 darf kein realer Port geöffnet und kein Motor bewegt werden. Hardwaretests erfordern
-einen gesonderten Aufruf und Freigabe; es existiert noch keine Hardwaretestsuite,
-und Standardtests sowie CI führen keine aus.
+einen gesonderten Aufruf und Freigabe; der separate lesende Test unten läuft
+niemals über Standardtests oder CI.
+
+## Separater serieller Treiber (nicht über MCP verfügbar)
+
+Gebaute Module unter `dist/transport/`, `dist/protocol/` und `dist/device/`
+bieten das proprietäre FA/FB-Protokoll, nicht Modbus. Portpfad, Baudrate und
+eindeutige Adressen explizit konfigurieren. Pro physischem Port eine gemeinsame
+`Bus`-Instanz verwenden; `validateDevices` weist doppelte Aliase/Port-Adresspaare
+und widersprüchliche Baudraten vor Zugriff ab. Keine konkurrierenden Businstanzen
+für denselben Port erzeugen. Der Adapter fordert eine exklusive Betriebssystemsperre;
+Belegung, Zugriffs- und Treiberfehler werden gemeldet. Kein Scanning, Broadcast,
+automatischer Retry oder Konfigurationsschreiben.
+
+ZK-U485 benötigt passende Betriebssystemtreiber und Portberechtigungen (unter Linux
+beispielsweise die passende Gerätegruppe). A/B-Polarität, Bezugspotenzial und
+Terminierung prüfen. **38400 Baud, 8N1** ist der dokumentierte Ausgangswert, keine
+Erkennung; tatsächliche Geräteeinstellungen müssen passen, Modbus gegebenenfalls
+am Gerätemenü deaktivieren. Beide Motoren können Adresse 1 besitzen: einzeln
+anschließen und eindeutige Menüadressen vergeben, erst danach gemeinsam verbinden.
+Software erkennt Adresskollisionen, Versorgung, Verdrahtung, Firmwarekompatibilität
+oder USB-PD-Aushandlung nicht zuverlässig. **12–24 V separat** innerhalb der
+konkreten Gerätegrenzen bereitstellen; USB/RS485 versorgt keine Motoren.
+
+`ServoDevice` liest kumulative int48-Position (`0x31`), Enable (`0x3A`), Betriebszustand
+(`0xF1`), Modus (`0x00/0x82`) und rohe Versionsinformationen (`0x40`). Positionen
+enthalten dezimalen Rohwertstring, Grad ohne Modulo, lokalen Empfangszeitpunkt und
+Geräteidentität. 16384 Schritte/Umdrehung bezeichnet Auflösung, nicht absolute
+Genauigkeit. Wegen CW-/CCW-Widerspruch im Handbuch bleibt die Richtung ungeprüft.
+Unbekannte Zustände/Modelle bleiben unbekannt; Firmwarebytes werden nicht als
+erfundene Versionsnummer ausgegeben. Lesen aktiviert keinen Motor; deaktiviert
+bedeutet nicht mechanisch widerstandslos.
+
+Jede Anfrage besitzt eine Deadline. Port-, Timeout- und Parser-Prüfsummen-/Rahmenursachen
+sind getrennt verfügbar (`CommunicationError.code`, `Bus.issues`). Nach Timeout
+schließt/öffnet nur ausdrückliches `bus.recover()` neu und verlangt eine begrenzte
+Ruhephase. Ohne Transaktionsnummer bleiben extrem verspätete identische Antworten
+nach Recovery und automatische Telemetrie mit gleichem Antwortcode ununterscheidbar.
+Automatische Telemetrie für zuverlässige Abfragen extern deaktivieren.
+
+Das nur im Checkout verfügbare `scripts/hardware-read.mjs` benötigt vorherigen Build,
+explizite `--port`, `--addresses` (zunächst eine, danach zwei eindeutige Adressen),
+optional `--baud` und `--approve-read-only`. Separat über `npm run test:hardware:read -- ...`
+erst nach Freigabe genau dieses Ports/dieser Geräte starten. Es sendet ausschließlich
+die fünf obigen Abfragen, protokolliert Rohdaten und bewegt oder konfiguriert keinen
+Motor. Die Drehrichtung wird nicht geprüft. Simulations- und Hardwareevidenz:
+`doc/akzeptanz-serielle-geraetekommunikation.md`.
+
+Aktueller Hardwarestand (abweichend vom ursprünglichen ungeprüften Ausgangsstand):
+ein 42D antwortet auf COM11 auf Position, Enable, Modus und Zustand; Versionslesen
+läuft in einen Timeout. Nutzerangabe vom Display: v1.0.9, keine per RS485 bestätigten
+Firmwarebytes. Zweiter Motor, Drehrichtung und 57D bleiben ungeprüft.
+
+Die Diagnose sammelt jede Abfrage als `{ok:true,value}` oder `{ok:false,error}`.
+Position wird zuerst, Version zuletzt gelesen. Fehler löschen keine erfolgreichen
+Ergebnisse. Nach Timeout erfolgt vor der nächsten anderen Abfrage eine ausdrückliche,
+begrenzte Recovery; kein Befehl wird wiederholt. Scheitert Recovery, bleiben weitere
+Abfragen gesperrt. Der Port wird abschließend geschlossen; mindestens ein Fehler
+ergibt Exitcode 1, während Teilergebnisse als JSON ausgegeben werden. Dieses
+Verhalten gilt nur für die separate Diagnose, nicht als verdeckte Retry-/Recovery-
+Strategie normaler Geräteaufrufe.
 
 ## Entwicklung und Tests
 

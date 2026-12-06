@@ -2,7 +2,7 @@
   "name": "mks-servo-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "Local stdio MCP foundation for future MKS servo control",
+  "description": "Local stdio MCP foundation with a separate read-only MKS servo driver",
   "license": "UNLICENSED",
   "type": "module",
   "bin": {
@@ -11,6 +11,14 @@
   "files": [
     "dist/cli.js",
     "dist/mcp/server.js",
+    "dist/device/servo.js",
+    "dist/device/diagnostics.js",
+    "dist/protocol/codec.js",
+    "dist/protocol/parser.js",
+    "dist/transport/types.js",
+    "dist/transport/memory.js",
+    "dist/transport/bus.js",
+    "dist/transport/serial.js",
     "README.md",
     "README_de.md"
   ],
@@ -22,10 +30,12 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude test/package.test.ts",
-    "test:package": "npm run build && vitest run test/package.test.ts"
+    "test:package": "npm run build && vitest run test/package.test.ts",
+    "test:hardware:read": "node scripts/hardware-read.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "serialport": "^13.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

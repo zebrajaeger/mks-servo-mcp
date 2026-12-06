@@ -12,7 +12,10 @@ test('tarball contains only runtime files and starts with production dependencie
     }[];
     if (!packed) throw new Error('npm pack returned no package');
     const files = packed.files.map((file) => file.path).sort();
-    expect(files).toEqual(['README.md', 'README_de.md', 'dist/cli.js', 'dist/mcp/server.js', 'package.json']);
+    expect(files).toEqual(['README.md', 'README_de.md', 'dist/cli.js', 'dist/device/diagnostics.js', 'dist/device/servo.js',
+      'dist/mcp/server.js', 'dist/protocol/codec.js', 'dist/protocol/parser.js',
+      'dist/transport/bus.js', 'dist/transport/memory.js', 'dist/transport/serial.js',
+      'dist/transport/types.js', 'package.json']);
     const destination = join(temporary, 'consumer');
     mkdirSync(destination);
     npm(['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',

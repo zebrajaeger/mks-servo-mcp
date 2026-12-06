@@ -4,15 +4,17 @@
 
 ## Status
 
-This is a hardware-free project foundation, not a motor controller yet. Available:
+This is a stdio MCP foundation with a separate read-only driver, not a motor controller yet. Available:
 a local MCP server over **stdio only**, MCP initialization, orderly shutdown on
 stdin EOF or termination signals, `--help`, and clear errors for unsupported CLI
-arguments. There are **no motor tools**, serial connections, or HTTP/HTTPS listeners.
+arguments. There are **no MCP motor tools** or HTTP/HTTPS listeners. The separate
+driver supports explicit serial connections and read-only telemetry; starting MCP
+does not open a serial port.
 Runtime diagnostics go to stderr; stdout is reserved for MCP (except explicit help).
 Importing the server factory does not start a process or open a port.
 
-Planned, not implemented: serial device communication, telemetry, basic motor
-control, and extended device configuration. See `openspec/changes/` for the plans.
+Planned, not implemented: MCP telemetry tools, basic motor control, and extended
+device configuration. See `openspec/changes/` for the plans.
 
 ## Requirements and local package start
 
@@ -74,7 +76,60 @@ Hardware validation is initially planned for Windows. The software targets Windo
 Linux, and macOS; CI does not validate adapter drivers, wiring, firmware, or motion.
 No real port may be opened and no motor moved without explicit user approval for
 the specific action. Hardware tests require a separate invocation and approval;
-no hardware suite exists yet and none runs in standard tests or CI.
+the separate read-only test below never runs in standard tests or CI.
+
+## Separate serial driver (not exposed through MCP)
+
+Built modules under `dist/transport/`, `dist/protocol/`, and `dist/device/`
+provide the proprietary FA/FB protocol, not Modbus. Configure the port path,
+baud rate and unique addresses explicitly. Use one shared `Bus` per physical port;
+`validateDevices` rejects duplicate aliases/port-address pairs and conflicting baud
+rates before access. Do not construct competing buses for the same port. The serial
+adapter requests an exclusive OS lock; busy/access/driver failures are reported.
+No scanning, broadcasts, retries, or configuration changes are performed.
+
+ZK-U485 requires the appropriate OS driver and serial-port permissions (for example
+the relevant device group on Linux). Verify A/B polarity, common reference and
+termination. **38400 baud, 8N1** is the documented starting point, not detection;
+match the actual device settings and disable Modbus via the device menu if needed.
+Both motors may default to address 1: connect individually and assign unique menu
+addresses before connecting both. Software cannot reliably detect address collisions,
+power, wiring, firmware compatibility, or USB-PD negotiation. Supply **12–24 V
+separately** within the actual device limits; USB/RS485 does not power the motors.
+
+`ServoDevice` reads cumulative int48 position (`0x31`), enable (`0x3A`), operating
+status (`0xF1`), mode (`0x00/0x82`), and raw version information (`0x40`). Position
+returns a decimal raw string, degrees without modulo, local receive time and device
+identity. 16384 counts/revolution is resolution, not absolute accuracy. The manual's
+CW/CCW contradiction leaves direction unverified. Unknown states/models remain
+unknown; firmware bytes are not converted into an invented version string. Reading
+does not enable the motor; a disabled shaft is not necessarily mechanically free.
+
+Each request has a deadline. Port, timeout and parser checksum/frame causes are
+available separately (`CommunicationError.code`, `Bus.issues`). After timeout,
+explicit `bus.recover()` closes/reopens and requires a bounded quiet period.
+There are no transaction IDs: extremely late identical replies after recovery and
+automatic telemetry sharing the response code cannot be distinguished. Disable
+automatic telemetry externally for reliable request/response operation.
+
+The checkout-only `scripts/hardware-read.mjs` requires a prior build, explicit
+`--port`, `--addresses` (one address first, then two unique addresses), optional
+`--baud`, and `--approve-read-only`. Run it separately via `npm run test:hardware:read -- ...`
+only after permission for that exact port/devices. It sends only the five reads
+above, prints raw evidence, and never moves or reconfigures a motor. It does not
+verify rotation direction. Current hardware evidence and its limits are in
+`doc/akzeptanz-serielle-geraetekommunikation.md`: one 42D responds to position,
+enable, mode and status reads on COM11; version reading times out. The user reports
+v1.0.9 on the display, not verified firmware bytes. The second motor and 57D remain
+untested. No direction convention has been validated.
+
+The diagnostic collects each reading as `{ok:true,value}` or `{ok:false,error}`.
+Position is read first, version last. A failed reading does not erase successful
+results. A timeout requires explicit bounded recovery before the next different
+query; no command is retried. Failed recovery blocks remaining queries. The port
+is closed on completion; any failed reading produces exit code 1 (partial results
+are still printed as JSON). This behavior belongs to the separate diagnostic,
+not an implicit retry/recovery policy in normal device calls.
 
 ## Development and tests
 
