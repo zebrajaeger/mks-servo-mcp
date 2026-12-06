@@ -1,5 +1,48 @@
 # MKS Servo MCP
 
+## Direkte CLI und lokale Abläufe
+
+`mks-servo-mcp [--config devices.json]` bleibt der stdio-MCP-Server. Zusätzlich
+führt `mks-servo` dieselben 24 Operationen direkt aus: ein JSON-Ergebnis auf stdout,
+Diagnose auf stderr. Kein Netzwerkdienst und keine interaktiven Rückfragen.
+
+```sh
+mks-servo operations
+mks-servo --config devices.json call get_position --args '{"device":"axis"}'
+mks-servo --config devices.json validate examples/read-sequence.json
+mks-servo --config devices.json run examples/read-sequence.json
+```
+
+Im Checkout zuerst bauen und stattdessen `node dist/direct-cli.js` verwenden.
+JSON-Quoting hängt von der Shell ab. Konfigurationsformat unverändert. operations
+listet Eingabeschemas ohne Hardware; validate prüft den gesamten Plan vor Ports,
+aber keine Gerätevorbedingungen. Beispiele und [CLI-Referenz](doc/cli-und-ablaeufe.md)
+sind Checkout-Dokumentation und nicht im Tarball enthalten.
+
+Einzelne call-Prozesse teilen keine Vorbereitung/Referenz. Explizite Folgen aus
+Vorbereitung/Enable/Nullpunkt/Fahrt deshalb in einem run ausführen. managed-
+Heartbeat wird als Einzelaufruf abgelehnt und lebt im Plan nur während dieses
+Prozesses. MCP und CLI nicht gleichzeitig am selben exklusiv besessenen Port
+betreiben. Keine implizite Vorbereitung oder Recovery.
+
+Planversion 1: schemaVersion:1, verpflichtende positive ganzzahlige timeoutMs bis
+86400000, maximal 1000 eindeutig benannte Schritte, Datei höchstens 1 MiB. Schritt
+entweder operation/args oder delayMs, optional nicht fallende atMs als frühester
+monotoner Offset und maxLatenessMs. Überschrittenes Startbudget bricht ohne Senden
+ab. Endjournal enthält tatsächliche Zeiten, Originalergebnisse und skipped-Schritte.
+Weniger Agenten-Roundtrips, aber **keine harte Echtzeitgarantie**.
+
+Exitcodes: 0 Erfolg, 2 Eingabe-/statische Vorbedingung, 3 Laufzeitablehnung,
+Teil-/unverifiziertes Ergebnis oder Zeitfehler, 4 Kommunikation/Lifecycle,
+130 SIGINT, 143 SIGTERM. Angenommen ist nicht abgeschlossen. Erster Fehler beendet
+Folgeschritte. **Kein automatischer Stopp, Disable, Restore, Rollback oder Resume**;
+ein expliziter Stoppschritt am Ende läuft nach früherem Fehler nicht. Abbruch stoppt
+keine Mechanik. Serverende entfernt Hosttimer, deaktiviert keinen Geräteschutz.
+
+`examples/motion-sequence.json` ist **BEWEGEND UND KONFIGURIEREND**, verlangt
+konkrete separate Hardwarefreigabe. Beispiele werden im Standardtest validiert,
+nicht real ausgeführt. Dieser CLI-Change ergänzt keine Hardwareevidenz.
+
 ## Erweiterte Kontrolle
 
 Die OpenSpec-Implementierung ist abgeschlossen. Ausgewählte Hardwareabnahme an

@@ -1,5 +1,47 @@
 # MKS Servo MCP
 
+## Direct CLI and local sequences
+
+`mks-servo-mcp [--config devices.json]` remains the stdio MCP server. The additional
+`mks-servo` executable runs the same 24 operations directly with one JSON result
+on stdout and diagnostics on stderr. No network service or interactive prompts.
+
+```sh
+mks-servo operations
+mks-servo --config devices.json call get_position --args '{"device":"axis"}'
+mks-servo --config devices.json validate examples/read-sequence.json
+mks-servo --config devices.json run examples/read-sequence.json
+```
+
+In a checkout, build first and substitute `node dist/direct-cli.js`. JSON quoting
+depends on the shell. Configuration is unchanged. `operations` lists input schemas
+without hardware; `validate` checks the whole plan before ports but cannot verify
+device preconditions. Examples and the [full CLI reference](doc/cli-und-ablaeufe.md)
+are checkout documentation, not included in the tarball.
+
+Separate `call` processes do not share preparation/reference. Use one `run` for
+explicit prepare/enable/zero/motion sequences. Managed heartbeat is rejected in
+single calls; in a plan it lives only as long as that process. Do not run MCP and
+CLI against the same exclusively owned port. No implicit preparation or recovery.
+
+Plan version 1: required `schemaVersion:1`, positive integer `timeoutMs` up to
+86400000, up to 1000 uniquely named steps, file at most 1 MiB. A step has either
+`operation`/`args` or `delayMs`, optionally nondecreasing `atMs` (earliest monotonic
+offset) and `maxLatenessMs`. Late starts outside the budget abort without sending.
+The final journal includes actual timing, original results and skipped steps.
+This avoids agent roundtrips but **does not guarantee hard real-time**.
+
+Exit codes: 0 success, 2 invalid input/static precondition, 3 runtime rejection,
+partial/unverified outcome or timing failure, 4 communication/lifecycle failure,
+130 SIGINT, 143 SIGTERM. Accepted is not completed. First failure stops following
+steps. **No automatic stop, disable, restore, rollback or resume**; a final explicit
+stop step will not run after an earlier failure. Abort does not stop mechanical
+motion. Shutdown ends host timers but does not disable device protection.
+
+`examples/motion-sequence.json` is **MOVING AND CONFIGURATION-CHANGING** and needs
+concrete separate hardware approval. Examples are validated, never executed on
+real hardware by standard tests. This CLI change adds no hardware evidence.
+
 ## Extended control
 
 The OpenSpec implementation is complete. Selected hardware acceptance on one

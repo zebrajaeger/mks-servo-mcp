@@ -6,10 +6,19 @@
   "license": "UNLICENSED",
   "type": "module",
   "bin": {
-    "mks-servo-mcp": "dist/cli.js"
+    "mks-servo-mcp": "dist/cli.js",
+    "mks-servo": "dist/direct-cli.js"
   },
   "files": [
     "dist/cli.js",
+    "dist/direct-cli.js",
+    "dist/application/cancellation.js",
+    "dist/application/lifecycle.js",
+    "dist/application/operations.js",
+    "dist/application/outcome.js",
+    "dist/cli/direct.js",
+    "dist/cli/plan.js",
+    "dist/cli/runner.js",
     "dist/mcp/server.js",
     "dist/device/servo.js",
     "dist/device/diagnostics.js",

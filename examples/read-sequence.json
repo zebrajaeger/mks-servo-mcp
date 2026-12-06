@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "timeoutMs": 5000,
+  "steps": [
+    { "id": "before", "operation": "get_position", "args": { "device": "axis" } },
+    { "id": "pause", "delayMs": 100 },
+    { "id": "after", "operation": "get_position", "args": { "device": "axis" }, "atMs": 200, "maxLatenessMs": 100 }
+  ]
+}

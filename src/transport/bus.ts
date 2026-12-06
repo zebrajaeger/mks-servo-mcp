@@ -1,4 +1,5 @@
 import { encodeRequest, validateAddress } from '../protocol/codec.js';
+import { checkCancellation } from '../application/cancellation.js';
 import { AmbiguousFrameError, FrameParser } from '../protocol/parser.js';
 import type { Frame } from '../protocol/parser.js';
 import type { Transport } from './types.js';
@@ -35,6 +36,7 @@ export class Bus {
   readonly events: Frame[] = [];
   get issues(): readonly string[] { return this.parser.issues; }
   private state: 'closed' | 'ready' | 'fault' = 'closed';
+  lastError: Error | undefined;
   private busy = false;
   private readonly queue: { run: () => void; priority: boolean }[] = [];
   private pump(): void {
@@ -60,6 +62,7 @@ export class Bus {
     finally { this.maintenanceLease = undefined; this.generation++; }
   }
   async replaceTransport(transport: Transport, lease: symbol): Promise<void> {
+    checkCancellation();
     if (this.maintenanceLease !== lease) throw new CommunicationError('not-ready', 'Maintenance lease required');
     await this.close();
     this.transport = transport;
@@ -70,6 +73,7 @@ export class Bus {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('finite positive deadline required');
   }
   async open(): Promise<void> {
+    checkCancellation();
     if (this.opening) return this.opening;
     this.opening = this.openOnce();
     try { await this.opening; } finally { this.opening = undefined; }
@@ -87,6 +91,7 @@ export class Bus {
   }
   private detach(): void { for (const fn of this.unsubscribe) fn(); this.unsubscribe = []; }
   private fault(error: Error): void {
+    this.lastError = error;
     this.generation++;
     this.state = 'fault';
     if (this.pending) {
@@ -114,12 +119,14 @@ export class Bus {
     }
   }
   request(address: number, command: number, payload = Buffer.alloc(0), responseCommand = command, responseLength?: number, priority = false, lease?: symbol): Promise<Frame> {
+    try { checkCancellation(); } catch (cause) { return Promise.reject(cause); }
     if (this.maintenanceLease && this.maintenanceLease !== lease) {
       return Promise.reject(new CommunicationError('not-ready', 'Exclusive bus maintenance in progress'));
     }
     const bytes = encodeRequest(address, command, payload);
     const generation = this.generation;
     const execute = async () => {
+      checkCancellation();
       if (this.state !== 'ready' || generation !== this.generation) throw new CommunicationError('not-ready', 'bus not ready');
       return new Promise<Frame>((resolve, reject) => {
         this.parser.expectedLength = responseLength === undefined ? undefined : { command: responseCommand, length: responseLength };
@@ -140,6 +147,7 @@ export class Bus {
     });
   }
   async recover(quietMs = 100, maximumMs = 2000, lease?: symbol): Promise<void> {
+    checkCancellation();
     if (this.maintenanceLease && this.maintenanceLease !== lease) throw new CommunicationError('not-ready', 'Exclusive bus maintenance in progress');
     if (this.recovering) throw new CommunicationError('not-ready', 'recovery already running');
     if (!Number.isFinite(quietMs) || !Number.isFinite(maximumMs) || quietMs <= 0 || maximumMs <= quietMs) {

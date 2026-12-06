@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'vitest';
 import { initializeCli, npm } from './helpers.js';
+import { execFileSync } from 'node:child_process';
 
 test('tarball contains only runtime files and starts with production dependencies', async () => {
   const temporary = mkdtempSync(join(tmpdir(), 'mks-servo-package-'));
@@ -19,7 +20,9 @@ test('tarball contains only runtime files and starts with production dependencie
       'dist/device/motion.js', 'dist/device/parameters.js', 'dist/device/registry.js', 'dist/device/servo.js',
       'dist/mcp/server.js', 'dist/protocol/codec.js', 'dist/protocol/parser.js',
       'dist/transport/bus.js', 'dist/transport/memory.js', 'dist/transport/serial.js',
-      'dist/transport/types.js', 'package.json']);
+      'dist/transport/types.js', 'package.json', 'dist/direct-cli.js',
+      'dist/application/cancellation.js', 'dist/application/lifecycle.js', 'dist/application/operations.js', 'dist/application/outcome.js',
+      'dist/cli/direct.js', 'dist/cli/plan.js', 'dist/cli/runner.js'].sort());
     const destination = join(temporary, 'consumer');
     mkdirSync(destination);
     npm(['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
@@ -30,7 +33,7 @@ test('tarball contains only runtime files and starts with production dependencie
     };
     expect(manifest.type).toBe('module');
     expect(manifest.engines.node).toBe('>=24');
-    expect(manifest.bin).toEqual({ 'mks-servo-mcp': 'dist/cli.js' });
+    expect(manifest.bin).toEqual({ 'mks-servo-mcp': 'dist/cli.js', 'mks-servo': 'dist/direct-cli.js' });
     expect(existsSync(join(destination, 'node_modules', 'typescript'))).toBe(false);
     expect(existsSync(join(destination, 'node_modules', 'vitest'))).toBe(false);
     expect(readdirSync(packageRoot)).not.toContain('src');
@@ -58,7 +61,18 @@ test('tarball contains only runtime files and starts with production dependencie
       registerHooks({resolve(specifier,context,next){
         if(specifier==='serialport')return {url:${JSON.stringify('data:text/javascript,' + encodeURIComponent(peerSource))},shortCircuit:true};
         return next(specifier,context);
-      }});`);
+       }});`);
+    const direct = resolve(packageRoot, manifest.bin['mks-servo']!);
+    const call = (args: string[]) => JSON.parse(execFileSync(process.execPath,
+      ['--import', pathToFileURL(preload).href, direct, ...args], { cwd: destination, encoding: 'utf8' }));
+    expect(call(['operations']).result.operations).toHaveLength(24);
+    expect(call(['--config', configuration, 'call', 'get_position', '--args', '{"device":"motor"}']).result).toMatchObject({ raw: '16384' });
+    const plan = join(temporary, 'plan.json');
+    writeFileSync(plan, JSON.stringify({ schemaVersion: 1, timeoutMs: 1000, steps: [
+      { id: 'position', operation: 'get_position', args: { device: 'motor' } },
+    ] }));
+    expect(call(['--config', configuration, 'validate', plan]).result.valid).toBe(true);
+    expect(call(['--config', configuration, 'run', plan]).result.steps[0].result.raw).toBe('16384');
     const client = new Client({ name: 'packed-device-test', version: '1' });
     const transport = new StdioClientTransport({ command: process.execPath,
       args: ['--import', pathToFileURL(preload).href, entry, '--config', configuration], cwd: destination, stderr: 'pipe' });

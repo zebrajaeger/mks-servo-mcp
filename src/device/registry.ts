@@ -31,6 +31,10 @@ export function parseConfig(input: unknown): Configuration {
 export type TransportFactory = (port: string, baudRate: number) => Transport;
 
 export class DeviceRegistry {
+  communicationError(id: string): Error | undefined {
+    const bus = this.buses.get(id);
+    return bus && !bus.ready ? bus.lastError : undefined;
+  }
   private readonly buses = new Map<string, Bus>();
   private readonly devices = new Map<string, ServoDevice>();
   private readonly runtimeAddresses = new Map<string, number>();

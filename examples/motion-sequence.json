@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "timeoutMs": 10000,
+  "steps": [
+    { "id": "prepare", "operation": "prepare_device", "args": { "device": "axis", "mode": "SR_vFOC" } },
+    { "id": "enable", "operation": "set_enabled", "args": { "device": "axis", "enabled": true } },
+    { "id": "zero", "operation": "set_zero", "args": { "device": "axis", "confirm": true } },
+    { "id": "move", "operation": "move_relative", "args": { "device": "axis", "deltaDegrees": 5, "speedRpm": 5, "acceleration": 4, "wait": { "timeoutMs": 5000, "toleranceDegrees": 1 } } },
+    { "id": "stop", "operation": "stop", "args": { "device": "axis", "mode": "decelerate", "acceleration": 4 } },
+    { "id": "disable", "operation": "set_enabled", "args": { "device": "axis", "enabled": false } }
+  ]
+}
