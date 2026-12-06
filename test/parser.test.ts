@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { FrameParser } from '../src/protocol/parser.js';
+import { checksum } from '../src/protocol/codec.js';
 import { readFixtures } from './fixtures/rs485.js';
 
 it('handles every fragmentation boundary, noise and multiple frames', () => {
@@ -35,4 +36,23 @@ it('classifies active motion events separately and bounds retained memory', () =
   expect(parser.issues.length).toBeLessThanOrEqual(32);
   parser.reset();
   expect(parser.bufferedBytes).toBe(0);
+});
+it('does not truncate nonambiguous multi-byte readback and rejects ambiguous short replies', () => {
+  const parser = new FrameParser();
+  parser.expectedLength = { command: 0x94, length: 11 };
+  const body = Buffer.from([0xfb, 1, 0x94, 255, 255, 0, 0, 0, 0, 1]);
+  const full = Buffer.concat([body, Buffer.from([checksum(body)])]);
+  expect(parser.push(full)).toHaveLength(1);
+  parser.expectedLength = { command: 0x94, length: 11 };
+  expect(() => parser.push(Buffer.from([0xfb, 1, 0x94, 255, 255, 0x8e]))).toThrow(/Ambiguous/);
+});
+
+it('rejects a valid longer value with a sentinel prefix at every fragmentation boundary', () => {
+  const body = Buffer.from([0xfb, 1, 0x94, 255, 255, 0x8e, 0, 0, 0, 1]);
+  const full = Buffer.concat([body, Buffer.from([checksum(body)])]);
+  for (let split = 0; split <= full.length; split++) {
+    const parser = new FrameParser();
+    parser.expectedLength = { command: 0x94, length: 11 };
+    expect(() => { parser.push(full.subarray(0, split)); parser.push(full.subarray(split)); }).toThrow(/Ambiguous/);
+  }
 });

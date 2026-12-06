@@ -1,5 +1,60 @@
 # MKS Servo MCP
 
+## Extended control
+
+The OpenSpec implementation is complete. Selected hardware acceptance on one
+42D covers read diagnostics, a reversible screen-off write, managed/device-only
+heartbeat configuration without motion, and address maintenance 1→2→1.
+All changed values were restored and COM11 closed. This does not validate
+heartbeat stopping under motion, every maintenance tool, or 57D support;
+the detailed limitations in the acceptance report take precedence over earlier
+implementation-stage statements below. Firmware remains display-reported v1.0.9.
+
+Five additional MCP tools are available: `list_capabilities`, `list_parameters`,
+`read_parameter`, `write_parameter`, and `get_diagnostics`. The parameter catalog
+covers motor current, holding current, microsteps, En level, pulse direction,
+interpolation, display/key lock, user ID, PID, protection and homing configuration.
+Dedicated address/baud maintenance, managed heartbeat and homing/reset actions
+are implemented in software; only the selected operations above have hardware evidence. Listing capabilities does not open ports.
+
+Writes report acknowledgement separately from readback verification. Explicit
+`confirm: true` is required for protection and reference configuration. Model-
+dependent current limits require configured `expectedModel: "42D"` or `"57D"`;
+this is an operator-supplied assumption, not automatic hardware identification.
+Working current supports `saved`/`volatile`; other persistence is unknown and
+explicit persistence requests are rejected. Hardware validation remains separate:
+one read-only observation confirms byte 0 for 256 microsteps on one 42D, not
+write behavior or 57D support. See [coverage catalog](doc/befehlsabdeckung.md)
+and [acceptance evidence](doc/akzeptanz-erweiterte-geraetekontrolle.md).
+
+Ambiguous multi-byte parameter replies fail with communication code `ambiguous`
+and require explicit bus recovery. A checksum-valid short `FFFF` sentinel can
+also be a longer value's prefix; it is never accepted as verified readback.
+An already acknowledged write remains acknowledged but unverified. No retry,
+automatic recovery or rollback is performed.
+
+Maintenance tools: `change_address`, `change_baud_rate`, `configure_heartbeat`,
+`calibrate_encoder`, `clear_stall`, `home`, `restart_device`, `factory_reset`.
+All require `confirm: true`; calibration additionally requires `unloaded: true`.
+Baud changes require exactly one configured device and `isolated: true` for
+physical isolation. Runtime address/baud changes do not modify configuration files.
+Unresolved identity requires restarting with independently verified configuration.
+
+Heartbeat modes are `device_only`, `managed`, `disabled`; `timeoutMs` is a raw
+uint32 millisecond protection time. `managed` requires `intervalMs` plus the
+configured bus deadline budget to be smaller than device time. Heartbeats use
+normal queued reads; failures stop host scheduling without reconnecting or
+resuming motion. Shutdown stops timers without disabling device protection.
+This is neither hard real-time nor a certified emergency stop.
+
+Before `home`, explicitly prepare/enable the device and consciously read all four
+reference parameter groups. Choose `origin` or `coordinate` and finite `timeoutMs`;
+coordinate homing also requires a valid reference. Timeout/cancellation does not
+stop mechanical motion. Reset-like actions invalidate preparation/reference and
+never automatically enable or replay a move. See the [parameter reference](doc/parameterreferenz.md)
+and [separate hardware profiles](doc/hardwaretestprofile.md). Standard tests are hardware-free.
+
+
 ## MCP basic control (current)
 
 Eleven tools are now implemented over stdio only: `list_devices`, `get_device_info`,

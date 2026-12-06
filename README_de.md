@@ -1,5 +1,66 @@
 # MKS Servo MCP
 
+## Erweiterte Kontrolle
+
+Die OpenSpec-Implementierung ist abgeschlossen. Ausgewählte Hardwareabnahme an
+einem 42D: lesende Diagnose, reversibler Bildschirmparameter, managed/device_only-
+Heartbeatkonfiguration ohne Bewegung und Adresswartung 1→2→1. Alle Änderungen
+wurden zurückgestellt, COM11 geschlossen. Das validiert weder Schutzstopp unter
+Bewegung noch sämtliche Wartungswerkzeuge oder 57D. Die genauen Grenzen im
+Akzeptanzbericht gehen früheren Zwischenstandsaussagen unten vor. Firmware
+weiterhin nur Displayangabe v1.0.9.
+
+Fünf zusätzliche MCP-Werkzeuge stehen bereit: `list_capabilities`,
+`list_parameters`, `read_parameter`, `write_parameter` und `get_diagnostics`.
+Der Parameterkatalog umfasst Arbeits-/Haltestrom, Mikroschritte, En-Pegel,
+Pulsrichtung, Interpolation, Anzeige/Tastensperre, Benutzerkennung, PID, Schutz
+und Homingkonfiguration. Eigene Adress-/Baudwartung, verwalteter Heartbeat und
+Homing-/Resetaktionen sind softwareseitig implementiert; Hardwareevidenz besteht
+nur für die oben genannten ausgewählten Operationen. Auflisten öffnet keine Ports.
+
+Schreibbestätigung und Rückleseverifikation werden getrennt ausgegeben. Schutz-
+und Referenzkonfiguration verlangen ausdrücklich `confirm: true`. Modellabhängige
+Stromgrenzen verlangen konfiguriertes `expectedModel: "42D"` oder `"57D"`;
+das ist eine Betreiberannahme, keine automatische Hardwareidentifikation.
+Arbeitsstrom unterstützt `saved`/`volatile`; andere Persistenz ist unbekannt,
+explizite Speicheranforderungen werden dort abgewiesen. Hardwareevidenz bleibt
+getrennt: eine rein lesende Beobachtung belegt Byte 0 für 256 Mikroschritte an
+einem 42D, nicht Schreibverhalten oder 57D-Unterstützung. Siehe
+[Abdeckungskatalog](doc/befehlsabdeckung.md) und
+[Akzeptanznachweise](doc/akzeptanz-erweiterte-geraetekontrolle.md).
+
+Mehrdeutige Mehrbyte-Parameterantworten führen zum Kommunikationsfehler
+`ambiguous` und verlangen ausdrückliche Bus-Recovery. Ein prüfsummengültiges
+kurzes `FFFF`-Telegramm kann zugleich Präfix eines längeren Werts sein und wird
+dann nicht als verifiziertes Rücklesen akzeptiert. Ein bereits bestätigter
+Schreibvorgang bleibt bestätigt, aber unverifiziert. Keine Wiederholung,
+automatische Recovery oder Rücknahme.
+
+Wartungswerkzeuge: `change_address`, `change_baud_rate`, `configure_heartbeat`,
+`calibrate_encoder`, `clear_stall`, `home`, `restart_device`, `factory_reset`.
+Alle verlangen `confirm: true`, Kalibrierung zusätzlich `unloaded: true`.
+Baudänderungen verlangen genau ein konfiguriertes Gerät und `isolated: true`
+als Bestätigung physischer Isolation. Laufzeitänderungen von Adresse/Baudrate
+ändern keine Konfigurationsdateien. Bei ungeklärter Identität ist ein Neustart
+mit unabhängig geprüfter Konfiguration erforderlich.
+
+Heartbeat-Modi: `device_only`, `managed`, `disabled`; `timeoutMs` ist eine rohe
+uint32-Schutzzeit in Millisekunden. Bei `managed` müssen `intervalMs` und das
+konfigurierte Bus-Deadlinebudget zusammen kleiner als die Gerätezeit sein.
+Heartbeats verwenden normale eingereihte Leseabfragen; Fehler beenden die
+Hostplanung ohne Wiederverbinden oder Bewegungswiederaufnahme. Beim Serverende
+stoppen Timer, nicht die Geräteprotektion. Keine harte Echtzeit und kein
+zertifizierter Not-Aus.
+
+Vor `home` ausdrücklich vorbereiten/freigeben und alle vier Referenzparametergruppen
+bewusst lesen. `origin` oder `coordinate` und endliche `timeoutMs` wählen;
+Koordinaten-Homing verlangt zusätzlich gültige Referenz. Timeout/Abbruch stoppt
+keine mechanische Bewegung. Resetartige Aktionen entwerten Vorbereitung/Referenz
+und aktivieren oder wiederholen keine Fahrt automatisch. Siehe
+[Parameterreferenz](doc/parameterreferenz.md) und
+[getrennte Hardwareprofile](doc/hardwaretestprofile.md). Standardtests bleiben hardwarefrei.
+
+
 ## MCP-Basissteuerung (aktueller Stand)
 
 Elf Werkzeuge sind jetzt ausschließlich über stdio implementiert: `list_devices`,

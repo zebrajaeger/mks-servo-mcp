@@ -1,10 +1,10 @@
 import { encodeRequest, validateAddress } from '../protocol/codec.js';
-import { FrameParser } from '../protocol/parser.js';
+import { AmbiguousFrameError, FrameParser } from '../protocol/parser.js';
 import type { Frame } from '../protocol/parser.js';
 import type { Transport } from './types.js';
 
 export class CommunicationError extends Error {
-  constructor(readonly code: 'port' | 'timeout' | 'not-ready' | 'recovery', message: string, options?: ErrorOptions) {
+  constructor(readonly code: 'port' | 'timeout' | 'not-ready' | 'recovery' | 'ambiguous', message: string, options?: ErrorOptions) {
     super(message, options);
   }
 }
@@ -48,8 +48,25 @@ export class Bus {
   get connectionGeneration(): number { return this.generation; }
   get ready(): boolean { return this.state === 'ready'; }
   private recovering = false;
+  private maintenanceLease: symbol | undefined;
+  async maintenance<T>(action: (lease: symbol) => Promise<T>): Promise<T> {
+    if (this.maintenanceLease || this.busy || this.queue.length || this.recovering || this.opening) {
+      throw new CommunicationError('not-ready', 'Bus busy; exclusive maintenance unavailable');
+    }
+    const lease = Symbol('maintenance');
+    this.maintenanceLease = lease;
+    this.generation++;
+    try { return await action(lease); }
+    finally { this.maintenanceLease = undefined; this.generation++; }
+  }
+  async replaceTransport(transport: Transport, lease: symbol): Promise<void> {
+    if (this.maintenanceLease !== lease) throw new CommunicationError('not-ready', 'Maintenance lease required');
+    await this.close();
+    this.transport = transport;
+    await this.open();
+  }
   private opening: Promise<void> | undefined;
-  constructor(private readonly transport: Transport, readonly timeoutMs = 500) {
+  constructor(private transport: Transport, readonly timeoutMs = 500) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('finite positive deadline required');
   }
   async open(): Promise<void> {
@@ -78,7 +95,14 @@ export class Bus {
   }
   private receive(bytes: Buffer): void {
     if (this.state !== 'ready') return;
-    for (const frame of this.parser.push(bytes)) {
+    let frames: Frame[];
+    try { frames = this.parser.push(bytes); }
+    catch (cause) {
+      if (!(cause instanceof AmbiguousFrameError)) throw cause;
+      this.fault(new CommunicationError('ambiguous', cause.message, { cause }));
+      return;
+    }
+    for (const frame of frames) {
       const p = this.pending;
       const motionAcceptance = [0xf4, 0xf5].includes(frame.command) && [0, 1, 3, 5].includes(frame.payload[0]!);
       if (p && (frame.kind === 'response' || motionAcceptance) && frame.address === p.address && frame.command === p.command) {
@@ -89,7 +113,10 @@ export class Bus {
       }
     }
   }
-  request(address: number, command: number, payload = Buffer.alloc(0), responseCommand = command, responseLength?: number, priority = false): Promise<Frame> {
+  request(address: number, command: number, payload = Buffer.alloc(0), responseCommand = command, responseLength?: number, priority = false, lease?: symbol): Promise<Frame> {
+    if (this.maintenanceLease && this.maintenanceLease !== lease) {
+      return Promise.reject(new CommunicationError('not-ready', 'Exclusive bus maintenance in progress'));
+    }
     const bytes = encodeRequest(address, command, payload);
     const generation = this.generation;
     const execute = async () => {
@@ -112,7 +139,8 @@ export class Bus {
       this.pump();
     });
   }
-  async recover(quietMs = 100, maximumMs = 2000): Promise<void> {
+  async recover(quietMs = 100, maximumMs = 2000, lease?: symbol): Promise<void> {
+    if (this.maintenanceLease && this.maintenanceLease !== lease) throw new CommunicationError('not-ready', 'Exclusive bus maintenance in progress');
     if (this.recovering) throw new CommunicationError('not-ready', 'recovery already running');
     if (!Number.isFinite(quietMs) || !Number.isFinite(maximumMs) || quietMs <= 0 || maximumMs <= quietMs) {
       throw new RangeError('recovery requires finite positive quiet and maximum periods');

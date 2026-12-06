@@ -5,6 +5,22 @@ import { readFixtures } from './fixtures/rs485.js';
 
 const reply = Buffer.from(readFixtures[1]!.reply);
 const tick = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+it('faults on ambiguous readback, rejects queued requests and requires explicit recovery', async () => {
+  const transport = new MemoryTransport(), bus = new Bus(transport, 50);
+  await bus.open();
+  try {
+    const pending = expect(bus.request(1, 0, Buffer.from([0x94]), 0x94, 11)).rejects.toMatchObject({ code: 'ambiguous' });
+    const queued = expect(bus.request(1, 0x3a)).rejects.toMatchObject({ code: 'not-ready' });
+    await tick();
+    transport.receive(Buffer.from([0xfb, 1, 0x94, 255, 255, 0x8e]));
+    await pending; await queued;
+    expect(transport.writes).toHaveLength(1);
+    expect(bus.ready).toBe(false);
+    await expect(bus.open()).rejects.toMatchObject({ code: 'not-ready' });
+    await bus.recover(1, 100);
+    const next = bus.request(1, 0x3a); await tick(); transport.receive(reply); await next;
+  } finally { await bus.close(); }
+});
 afterEach(() => vi.useRealTimers());
 
 it('serializes one request per port while independent ports progress', async () => {

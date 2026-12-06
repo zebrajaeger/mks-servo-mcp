@@ -3,10 +3,162 @@ import { validateDevices } from '../transport/bus.js';
 import type { Bus, DeviceConfig } from '../transport/bus.js';
 import { quantizeMotion } from './motion.js';
 import { randomUUID } from 'node:crypto';
+import { getParameter, encodeParameter, decodeParameter } from './parameters.js';
+import type { ParameterContext } from './parameters.js';
 
 export class PreconditionError extends Error {}
 
 export class ServoDevice {
+  private readonly referenceParameters = new Map<string, { generation: number; value: unknown }>();
+  private invalidatePreparation(): void {
+    this.prepared = false; this.referenceGeneration = -1; this.operationId = undefined;
+    this.referenceParameters.clear();
+  }
+  async calibrateEncoder(confirm: boolean, unloaded: boolean) {
+    if (confirm !== true) throw new PreconditionError('Explicit confirm=true required');
+    if (unloaded !== true) throw new PreconditionError('Confirmed unloaded shaft required by manufacturer');
+    return this.ordered(async () => {
+      this.invalidatePreparation();
+      try {
+        const reply = await this.bus.request(this.config.address, 0x80, Buffer.from([0]));
+        return { state: reply.payload[0] === 0 ? 'accepted' : reply.payload[0] === 1 ? 'completed'
+          : reply.payload[0] === 2 ? 'rejected' : 'unknown', rawStatus: reply.payload[0], referenced: false,
+          warning: 'Device restarts after calibration; explicit preparation and referencing required' };
+      } catch (cause) { return { state: 'unknown', referenced: false, error: String(cause) }; }
+    });
+  }
+  async clearStall(confirm: boolean) {
+    if (confirm !== true) throw new PreconditionError('Explicit confirm=true required');
+    return this.ordered(async () => {
+      const reply = await this.query(0x3d);
+      return { state: reply.payload[0] === 1 ? 'accepted' : reply.payload[0] === 0 ? 'rejected' : 'unknown',
+        rawStatus: reply.payload[0], warning: 'No enable or motion command sent; stall can recur' };
+    });
+  }
+  async resetDevice(action: 'restart' | 'factory_reset', confirm: boolean) {
+    if (confirm !== true) throw new PreconditionError('Explicit confirm=true required');
+    if (!['restart', 'factory_reset'].includes(action)) throw new RangeError('Unknown reset action');
+    return this.ordered(async () => {
+      this.invalidatePreparation();
+      try {
+        const reply = await this.query(action === 'restart' ? 0x41 : 0x3f);
+        return { state: reply.payload[0] === 1 ? 'accepted' : reply.payload[0] === 0 ? 'rejected' : 'unknown',
+          referenced: false, warning: 'No automatic enable, preparation or motion replay; reset can lose communication' };
+      } catch (cause) { return { state: 'unknown', referenced: false, error: String(cause) }; }
+    });
+  }
+  async home(mode: 'origin' | 'coordinate', timeoutMs: number, confirm: boolean, signal?: AbortSignal) {
+    if (confirm !== true) throw new PreconditionError('Explicit confirm=true required');
+    if (!['origin', 'coordinate'].includes(mode)) throw new RangeError('Explicit homing mode required');
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 0x7fffffff) throw new RangeError('Finite bounded observation timeout required');
+    const release = await this.lock();
+    try {
+      this.requirePrepared();
+      for (const name of ['homing_motion', 'homing_origin', 'homing_port_mapping', 'single_turn_homing']) {
+        if (this.referenceParameters.get(name)?.generation !== this.bus.connectionGeneration) {
+          throw new PreconditionError('Explicitly read or verified reference parameters required');
+        }
+      }
+      if (mode === 'coordinate' && !this.referenceStatus().referenced) throw new PreconditionError('Coordinate homing requires valid reference');
+      if (signal?.aborted) throw new PreconditionError('Cancelled before sending');
+      if ((await this.readEnable()).enabled !== true) throw new PreconditionError('Motor must be explicitly enabled');
+      this.referenceGeneration = -1;
+      const generation = this.bus.connectionGeneration;
+      const id = randomUUID(); this.operationId = id;
+      const reply = await this.bus.request(this.config.address, 0x91, Buffer.from([mode === 'origin' ? 0 : 1]));
+      if (reply.payload[0] === 0) return { state: 'rejected', referenced: false };
+      if (![1, 2].includes(reply.payload[0]!)) return { state: 'unknown', referenced: false };
+      release();
+      const deadline = Date.now() + timeoutMs;
+      const warning = 'Observation end does not stop motion; continued motion is possible without a separate stop';
+      const origin = this.referenceParameters.get('homing_origin')!.value as { mode: string };
+      while (Date.now() < deadline) {
+        if (signal?.aborted || this.operationId !== id || this.bus.connectionGeneration !== generation) {
+          return { state: 'unknown', reason: signal?.aborted ? 'cancelled' : 'superseded', warning, referenced: false };
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let frame;
+        try {
+          frame = await Promise.race([this.query(0x3b), new Promise<undefined>(resolve => {
+            timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()));
+          })]);
+        } finally { clearTimeout(timer); }
+        if (!frame) break;
+        const raw = frame.payload[origin.mode === 'single_turn' && mode === 'origin' ? 0 : 1];
+        if (raw === 1 && this.operationId === id && generation === this.bus.connectionGeneration && !signal?.aborted) {
+          this.referenceGeneration = generation;
+          return { state: 'completed', referenced: true, receivedAt: frame.receivedAt };
+        }
+        if (raw === 2) return { state: 'rejected', referenced: false };
+        if (raw !== 0) return { state: 'unknown', reason: 'unknown_status', warning, referenced: false };
+        await new Promise(resolve => setTimeout(resolve, Math.min(20, Math.max(0, deadline - Date.now()))));
+      }
+      return { state: 'unknown', reason: 'deadline', warning, referenced: false };
+    } finally { release(); }
+  }
+  updateAddress(address: number): void {
+    validateDevices([{ ...this.config, address }]);
+    this.config.address = address;
+    this.prepared = false; this.referenceGeneration = -1; this.operationId = undefined;
+  }
+  async getDiagnostics() {
+    const queries = {
+      speed: { command: 0x32, decode: (b: Buffer) => ({ raw: b.readInt16BE(), unit: 'RPM' }) },
+      pulses: { command: 0x33, decode: (b: Buffer) => ({ raw: b.readUInt32BE(), unit: 'pulses' }) },
+      rawPosition: { command: 0x35, decode: (b: Buffer) => ({ raw: decodeInt48(b).toString(), unit: '16384/revolution' }) },
+      positionError: { command: 0x39, decode: (b: Buffer) => ({ raw: b.readInt32BE(), unit: '51200/revolution' }) },
+      homing: { command: 0x3b, decode: (b: Buffer) => ({ singleTurn: b[0], nonSingleTurn: b[1] }) },
+      stall: { command: 0x3e, decode: (b: Buffer) => {
+        if (b[0]! > 1) throw new RangeError('Unknown stall status');
+        return { raw: b[0], stalled: b[0] === 1 };
+      } },
+      inputs: { command: 0x34, decode: (b: Buffer) => ({ raw: b[0], input1: !!(b[0]! & 1), input2: !!(b[0]! & 2),
+        warning: 'Port meaning depends on model and homing port mapping' }) },
+    };
+    const result: Record<string, unknown> = {};
+    for (const [name, query] of Object.entries(queries)) {
+      try {
+        const frame = await this.query(query.command);
+        result[name] = { ok: true, value: query.decode(frame.payload), receivedAt: frame.receivedAt };
+      } catch (cause) {
+        result[name] = { ok: false, error: cause instanceof Error ? cause.message : String(cause) };
+      }
+    }
+    return result;
+  }
+  async readParameter(name: string) {
+    const parameter = getParameter(name);
+    const frame = await this.bus.request(this.config.address, parameter.directRead ? parameter.command : 0,
+      parameter.directRead ? Buffer.alloc(0) : Buffer.from([parameter.command]), parameter.command, parameter.width + 4);
+    if (!parameter.directRead && frame.payload.equals(Buffer.from([255, 255]))) return { supported: false as const };
+    const value = decodeParameter(name, frame.payload);
+    parameter.encode(value); // Reject unknown raw enumerations rather than cache invalid preparation.
+    if (name.startsWith('homing_') || name === 'single_turn_homing') {
+      this.referenceParameters.set(name, { generation: this.bus.connectionGeneration, value });
+    }
+    return { supported: true as const, value, receivedAt: frame.receivedAt };
+  }
+  async writeParameter(name: string, value: unknown, context: ParameterContext, persistence?: 'saved' | 'volatile') {
+    const parameter = getParameter(name);
+    const payload = encodeParameter(name, value, context, persistence);
+    return this.ordered(async () => {
+      if (name.startsWith('homing_') || name === 'single_turn_homing') {
+        this.referenceParameters.delete(name); this.referenceGeneration = -1; this.operationId = undefined;
+      }
+      const frame = await this.bus.request(this.config.address, parameter.command, Buffer.from(payload), parameter.command, 5);
+      const expectedStatus = persistence === 'volatile' ? 2 : 1;
+      const acknowledged = frame.payload[0] === expectedStatus;
+      if (!acknowledged) return { acknowledged: false, verified: false, rawStatus: frame.payload[0] };
+      try {
+        const readback = await this.readParameter(name);
+        return { acknowledged: true, verified: readback.supported && parameter.encode(readback.value).equals(parameter.encode(value)),
+          ...(readback.supported ? { value: readback.value } : {}), readback };
+      } catch (cause) {
+        return { acknowledged: true, verified: false,
+          readback: { error: cause instanceof Error ? cause.message : String(cause) } };
+      }
+    });
+  }
   private changes: Promise<void> = Promise.resolve();
   private async lock(): Promise<() => void> {
     const previous = this.changes;

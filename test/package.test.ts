@@ -16,7 +16,7 @@ test('tarball contains only runtime files and starts with production dependencie
     if (!packed) throw new Error('npm pack returned no package');
     const files = packed.files.map((file) => file.path).sort();
     expect(files).toEqual(['README.md', 'README_de.md', 'dist/cli.js', 'dist/device/diagnostics.js',
-      'dist/device/motion.js', 'dist/device/registry.js', 'dist/device/servo.js',
+      'dist/device/motion.js', 'dist/device/parameters.js', 'dist/device/registry.js', 'dist/device/servo.js',
       'dist/mcp/server.js', 'dist/protocol/codec.js', 'dist/protocol/parser.js',
       'dist/transport/bus.js', 'dist/transport/memory.js', 'dist/transport/serial.js',
       'dist/transport/types.js', 'package.json']);
@@ -64,7 +64,7 @@ test('tarball contains only runtime files and starts with production dependencie
       args: ['--import', pathToFileURL(preload).href, entry, '--config', configuration], cwd: destination, stderr: 'pipe' });
     try {
       await client.connect(transport);
-      expect((await client.listTools()).tools).toHaveLength(11);
+      expect((await client.listTools()).tools).toHaveLength(24);
       expect((await client.callTool({ name: 'get_position', arguments: { device: 'motor' } })).structuredContent)
         .toMatchObject({ raw: '16384', degrees: 360 });
       expect((await client.callTool({ name: 'get_position', arguments: { device: 'missing' } })).structuredContent)

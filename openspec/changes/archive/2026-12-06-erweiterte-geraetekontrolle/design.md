@@ -2,6 +2,8 @@
 
 Dieser Change setzt die drei Vorgänger voraus und erweitert die Gerätebasis, nicht die Prüfstandslogik. Der langfristige Wunsch lautet vollständige Kontrolle. Statt einen unbeschränkten „Raw command“-Zugang als Vollständigkeit auszugeben, werden dokumentierte Operationen katalogisiert, typisiert und mit überprüfbarem Unterstützungsstand veröffentlicht.
 
+Für die hardwarefreie Umsetzung gilt gemäß Nutzerentscheidung vom 2026-12-06 der archivierte Softwareabschluss als Abhängigkeitsgrenze. Die offenen Zwei-Motor-Hardwareabnahmen der Vorgänger bleiben dokumentierte, nicht blockierende Restpunkte; daraus folgt weder eine Freigabe realer Zugriffe noch zusätzliche Hardwareevidenz.
+
 Primärquelle ist das RS485-Handbuch V1.0.9, insbesondere Abschnitte 5–8. Das Modbus-Handbuch dient dem Abdeckungskatalog und der Abgrenzung, nicht als Spezifikation bereits implementierter Modbus-Funktionen. Firmware und tatsächliche 57D-Verträglichkeit bleiben bis zu Hardwareprüfungen ausdrücklich unbestätigt.
 
 ## Goals / Non-Goals
@@ -30,6 +32,13 @@ Der ausführbare Parameterkatalog ist eine geprüfte Teilmenge. Keine beliebigen
 
 Arbeitsmodus und Antwortstrategie verbleiben zunächst unter dem vorhandenen `prepare_device`; Gruppenadresse und Protokollumschaltung werden katalogisiert, aber nicht freigegeben. Das verhindert widersprüchliche Einstellungen zu Basisoperationen. Lesende Komplettabfragen werden ebenfalls katalogisiert, nicht zusätzlich implementiert.
 
+Mikroschritte 1–256 werden fachlich angeboten; die Ein-Byte-Kodierung verwendet
+0 für 256. Die Lesekodierung ist am 2026-12-06 bei nutzerseitig am Display
+eingestellten 256 Mikroschritten durch `FB 01 84 00 80` am vorhandenen 42D
+beobachtet (siehe Akzeptanzbericht). Die Schreibkodierung folgt dem dokumentierten
+gleichen Parameterformat beim Lesen/Schreiben (5.1.10), bleibt aber ausdrücklich
+nicht hardwarevalidiert; ebenso liegt kein 57D-Beleg vor.
+
 ### MCP-Erweiterung
 
 `list_capabilities(device)` und `list_parameters(device)` veröffentlichen Fähigkeiten/Parameter einschließlich unbekannter Firmwareeinschränkungen. `read_parameter(device, name)`, `write_parameter(device, name, value, persistence?, confirm?)` und `get_diagnostics(device)` bilden reguläre Zugriffe ab. Lesbare Konfiguration verwendet den dokumentierten Parameterlesebefehl `0x00`; die spezielle `0xFFFF`-Antwort bedeutet „nicht lesbar“, nicht Maximalwert.
@@ -37,6 +46,15 @@ Arbeitsmodus und Antwortstrategie verbleiben zunächst unter dem vorhandenen `pr
 Wartung verwendet eigene Werkzeuge: `change_address`, `change_baud_rate`, `calibrate_encoder`, `clear_stall`, `home`, `restart_device` und `factory_reset`. Schutz-Heartbeat nutzt `configure_heartbeat`. Verändernde Eingriffe mit Bewegung, Reset, Buswechsel oder Schutzänderung verlangen `confirm: true`; dies ist eine ausdrückliche API-Intention, kein behaupteter unabhängiger menschlicher Sicherheitsnachweis. Parameter mit Wartungswirkung sind nicht gleichzeitig ungesichert über `write_parameter` erreichbar.
 
 ### Werte, Persistenz und Rücklesen
+
+Gemäß Nutzerentscheidung werden mehrdeutige Parameterantworten sicher abgelehnt:
+Ist bei einer erwarteten Antwort mit mehr als zwei Nutzdatenbytes bereits das
+Präfix eine prüfsummengültige kurze `0xFFFF`-Antwort, kann auch ein fragmentierter
+regulärer Wert vorliegen. Der Bus meldet `ambiguous`, entwertet die Verbindung
+und verlangt ausdrückliche Recovery; weder Wiederholung noch Verifikation
+werden behauptet. Bei bereits bestätigtem Schreiben bleibt das Ergebnis
+„bestätigt, nicht verifiziert“. Das gilt auch für eine tatsächlich kurze
+Nichtlesbarantwort solcher Parameter, weil sie nicht sicher unterscheidbar ist.
 
 Einheiten sind explizit: Strom in mA, Heartbeat in ms, PID als dokumentierte Gerätewerte. 42D-Stromwerte über 3000 mA und 57D über 5200 mA werden abgewiesen; diese Geräte-Maxima ersetzen nicht die Nennwerte des tatsächlich montierten Motors. Ohne ausreichend bekannte Modellgrenze wird ein grenzabhängiger Schreibzugriff abgelehnt statt eine 57D-Grenze zu unterstellen. Haltestromanteil ist laut S. 37 in vFOC nicht wirksam und wird dort nicht als gültige Steuerwirkung bestätigt.
 

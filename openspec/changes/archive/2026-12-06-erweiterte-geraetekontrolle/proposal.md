@@ -25,4 +25,6 @@ Keine. Bestehende Basiswerkzeuge bleiben in ihrer Bedeutung unverändert; weiter
 
 Voraussetzung ist `mcp-basissteuerung` einschließlich seiner Vorgänger. Betroffen sind Protokollbeschreibungen, Parametertypen, MCP-Werkzeuge, Busverwaltung, Prüfungen und beide READMEs. Die erste Erweiterungsstufe ist vollständig spezifiziert, nicht als beliebige Restaufgabe formuliert.
 
+Abhängigkeitsentscheidung vom 2026-12-06: Die archivierten Softwarestände der drei Vorgänger reichen für die hardwarefreie Umsetzung aus. Deren ausdrücklich verschobene Zwei-Motor-Hardwareabnahmen (serielle Kommunikation 5.3, Basissteuerung 6.4) bleiben offen und blockieren diese Umsetzung nicht. Das ersetzt keine Hardwarefreigabe oder Validierung; Hardwareprüfungen dieses Changes bleiben separat freigabepflichtig.
+
 Nicht enthalten sind Firmwareübertragung/IAP, Wechsel zu Modbus, Gruppensynchronisation, kontinuierlicher Drehzahlbetrieb, automatische Telemetrie, I/O-Schreibbetrieb, Massenschreiben aller Parameter und Prüfabläufe. Diese Funktionen erscheinen mit Begründung im Abdeckungskatalog und benötigen eigene spätere Changes. Der Katalog ist das Vollständigkeitsziel; dieser Change ist kein Versprechen, sämtliche Herstellerbefehle bereits auszuführen.

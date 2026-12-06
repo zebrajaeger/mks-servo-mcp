@@ -15,6 +15,7 @@
     "dist/device/diagnostics.js",
     "dist/device/registry.js",
     "dist/device/motion.js",
+    "dist/device/parameters.js",
     "dist/protocol/codec.js",
     "dist/protocol/parser.js",
     "dist/transport/types.js",

@@ -5,6 +5,7 @@ import { DeviceRegistry, parseConfig } from '../device/registry.js';
 import type { Configuration, TransportFactory } from '../device/registry.js';
 import { CommunicationError } from '../transport/bus.js';
 import { PreconditionError } from '../device/servo.js';
+import { getParameter, listParameters, encodeParameter } from '../device/parameters.js';
 
 export function createServer(config: Configuration = parseConfig({}), factory?: TransportFactory): McpServer {
   const server = new McpServer({ name: 'mks-servo-mcp', version: '0.1.0' });
@@ -35,6 +36,52 @@ export function createServer(config: Configuration = parseConfig({}), factory?: 
     });
   }
   register('list_devices', {}, 'List configured devices without opening ports; not a scan.', async () => ({ devices: registry.listDevices() }));
+  register('change_address', { device, address: z.number().int().min(1).max(255), confirm: z.literal(true) },
+    'Exclusive bus maintenance; one address write, bounded read-only verification; runtime mapping only, no configuration file edits.',
+    async a => registry.changeAddress(a.device, a.address, a.confirm));
+  register('change_baud_rate', { device, baudRate: z.number().int().positive(), confirm: z.literal(true), isolated: z.literal(true) },
+    'Exclusive isolated single-device bus maintenance; replaces host transport and probes only new/old baud; configuration file unchanged.',
+    async a => registry.changeBaudRate(a.device, a.baudRate, a.confirm, a.isolated));
+  register('configure_heartbeat', { device, mode: z.enum(['device_only', 'managed', 'disabled']),
+    timeoutMs: z.number().int().min(0).max(0xffffffff), intervalMs: z.number().int().positive().optional(), confirm: z.literal(true) },
+    'Explicit firmware-dependent communication protection; managed reads share the normal queue. Shutdown does not disable device protection; no certified safety or real-time guarantee.',
+    async a => registry.configureHeartbeat(a.device, a.mode, a.timeoutMs, a.intervalMs, a.confirm));
+  register('calibrate_encoder', { device, confirm: z.literal(true), unloaded: z.literal(true) },
+    'Calibrate only with explicitly confirmed unloaded shaft; device restarts; preparation/reference invalidated.',
+    async a => (await registry.connect(a.device)).calibrateEncoder(a.confirm, a.unloaded));
+  register('clear_stall', { device, confirm: z.literal(true) }, 'Explicitly clear stall without enable or motion; stall may recur.',
+    async a => (await registry.connect(a.device)).clearStall(a.confirm));
+  register('home', { device, mode: z.enum(['origin', 'coordinate']), timeoutMs: z.number().finite().positive().max(0x7fffffff), confirm: z.literal(true) },
+    'Homing requires explicit preparation, enable and consciously read reference parameters. Observation timeout/cancellation does not stop motion.',
+    async (a, signal) => (await registry.connect(a.device)).home(a.mode, a.timeoutMs, a.confirm, signal));
+  register('restart_device', { device, confirm: z.literal(true) }, 'Restart invalidates preparation/reference; no automatic enable, reconnect or motion replay.',
+    async a => (await registry.connect(a.device)).resetDevice('restart', a.confirm));
+  register('factory_reset', { device, confirm: z.literal(true) }, 'Restore defaults and restart; communication settings may change. No automatic reconfiguration or motion.',
+    async a => (await registry.connect(a.device)).resetDevice('factory_reset', a.confirm));
+  register('list_parameters', { device }, 'List parameter metadata without ports; firmware and hardware validation remain unknown.', async () => ({ parameters: listParameters() }));
+  register('list_capabilities', { device }, 'Distinguish documented functions, software implementation and hardware evidence; not a hardware probe.', async a => ({
+    firmware: 'unknown', hardwareValidated: false, modbus: 'deferred', parameters: listParameters(),
+    documented: 'RS485 and Modbus manuals V1.0.9; see doc/befehlsabdeckung.md',
+    maintenance: 'implemented_not_hardware_validated', heartbeat: registry.heartbeatStatus(a.device), evidence: 'doc/akzeptanz-erweiterte-geraetekontrolle.md',
+  }));
+  register('read_parameter', { device, name: z.string().min(1) }, 'Read catalogued parameter; unsupported readback is not a value.', async a => {
+    getParameter(a.name);
+    return (await registry.connect(a.device)).readParameter(a.name);
+  });
+  register('write_parameter', { device, name: z.string().min(1), value: z.unknown(),
+    persistence: z.enum(['saved', 'volatile']).optional(), confirm: z.boolean().optional() },
+  'Explicit typed parameter write. Protection/reference changes require confirm. Unknown persistence cannot be promised. No maintenance backdoor.', async a => {
+    const parameter = getParameter(a.name);
+    const expected = config.devices[a.device]!.expectedModel;
+    const model = expected === '42D' || expected === '57D' ? expected : undefined;
+    // Validate shape, persistence, confirmation and configured model before opening.
+    encodeParameter(a.name, a.value, { model, confirm: a.confirm, mode: parameter.modes?.[0] }, a.persistence);
+    const servo = await registry.connect(a.device);
+    const mode = parameter.modes ? (await servo.readMode()).meaning ?? undefined : undefined;
+    return servo.writeParameter(a.name, a.value, { model, mode, confirm: a.confirm }, a.persistence);
+  });
+  register('get_diagnostics', { device }, 'Read speed, pulses, raw position, error, homing, stall and inputs; preserve partial errors; no automatic recovery.',
+    async a => (await registry.connect(a.device)).getDiagnostics());
   register('get_device_info', { device }, 'Read raw version/hardware; absent replies remain unknown.', async a => (await registry.connect(a.device)).readVersion());
   register('get_position', { device }, 'Read cumulative coordinates, not guaranteed mechanical accuracy.', async a => {
     const servo = await registry.connect(a.device);

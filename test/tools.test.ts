@@ -5,7 +5,7 @@ import { createServer } from '../src/mcp/server.js';
 import { parseConfig } from '../src/device/registry.js';
 import { MemoryTransport } from '../src/transport/memory.js';
 
-it('advertises exactly eleven validated tools and structured unknown-device errors', async () => {
+it('advertises validated tools and structured unknown-device errors', async () => {
   const server = createServer();
   const client = new Client({ name: 'test', version: '1' });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -13,7 +13,9 @@ it('advertises exactly eleven validated tools and structured unknown-device erro
     await server.connect(b); await client.connect(a);
     const tools = await client.listTools();
     expect(tools.tools.map(t => t.name).sort()).toEqual(['list_devices', 'get_device_info', 'get_status',
-      'get_position', 'prepare_device', 'set_enabled', 'set_zero', 'move_absolute', 'move_relative', 'stop', 'reconnect_bus'].sort());
+      'get_position', 'prepare_device', 'set_enabled', 'set_zero', 'move_absolute', 'move_relative', 'stop', 'reconnect_bus',
+      'list_capabilities', 'list_parameters', 'read_parameter', 'write_parameter', 'get_diagnostics', 'change_address', 'change_baud_rate', 'configure_heartbeat',
+      'calibrate_encoder', 'clear_stall', 'home', 'restart_device', 'factory_reset'].sort());
     expect((await client.callTool({ name: 'list_devices', arguments: {} })).structuredContent).toEqual({ devices: [] });
     expect(await client.callTool({ name: 'get_position', arguments: { device: 'missing' } })).toMatchObject({
       isError: true, structuredContent: { error: { executionState: 'not_sent', device: 'missing' } },
