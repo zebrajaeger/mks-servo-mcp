@@ -1,5 +1,69 @@
 # MKS Servo MCP
 
+## MCP basic control (current)
+
+Eleven tools are now implemented over stdio only: `list_devices`, `get_device_info`,
+`get_status`, `get_position`, `prepare_device`, `set_enabled`, `set_zero`,
+`move_absolute`, `move_relative`, `stop`, `reconnect_bus`. This section supersedes
+the historical foundation status below. No hardware movement has been validated
+for this change. Extended device configuration remains planned.
+
+Start with `node dist/cli.js --config devices.json`. Without configuration the
+device list is empty; startup/listing opens no ports. Example JSON:
+
+```json
+{
+  "buses": { "main": { "port": "COM11", "baudRate": 38400, "timeoutMs": 1000 } },
+  "devices": { "left": { "bus": "main", "address": 1 } }
+}
+```
+
+Bus IDs and device aliases are unique; never configure COM10 for this setup.
+Add a second device only after assigning a distinct address; it is currently absent.
+`expectedModel` is optional metadata, not proof of detected hardware compatibility.
+The operator must verify actual model/firmware. Device errors do not terminate MCP.
+
+Explicit workflow: `prepare_device({device:"left",mode:"SR_vFOC"})` sets bus mode,
+responses on and active notifications off, then reads both back. It does not
+enable, zero, change current or protection. Partial preparation is reported.
+It sends no enable command, but switching control modes can change physical enable
+state: enable before/after is reported, not guaranteed unchanged. Explicitly disable
+and verify before setting zero if required by the setup. The acceptance script now
+does this; exact-zero readback previously failed while enabled and succeeded disabled.
+Then `set_zero({device:"left",confirm:true})` sets and verifies logical zero (not
+physical homing), and `set_enabled({device:"left",enabled:true})` explicitly enables.
+`move_absolute` uses `positionDegrees`; `move_relative` uses `deltaDegrees`; both
+require `speedRpm` (integer 1..3000) and `acceleration` (device code 0..255).
+Degrees round to encoder coordinates, ties away from zero; signed int32 limits
+apply without modulo. Results include requested/encoded angle and quantization.
+Absolute moves require a confirmed session zero, invalidated on recovery/restart.
+Unnoticed external device resets cannot always be detected.
+
+Default motion result is `accepted`, not arrival. Optional
+`wait:{timeoutMs:10000,toleranceDegrees:0.2}` polls position and stopped status.
+Only observed arrival is `completed`; rejection, limit and unknown execution are
+distinct. Replacement supersedes old observation. Cancellation, timeout and server
+exit **do not automatically stop or disable the motor**. Motion can continue.
+`stop` takes `mode:"decelerate"` with acceleration 1..255 or `mode:"immediate"`;
+it is prioritized behind the active exchange, not a real-time hardware emergency
+stop. Immediate stop above 1000 RPM is discouraged by the manufacturer. A failed
+bus can make stopping impossible. Existing device heartbeat settings are untouched.
+
+The separate checkout-only `test:hardware:motion` requires explicit port, address,
+degrees, speed-rpm, acceleration and `--approve-motion-and-configuration`. Obtain
+permission for the exact mechanical setup and mode/response/zero/enable changes
+first. Its acceptance limits are 10 degrees/10 RPM, not general driver limits.
+One approved +5-degree/5-RPM run on COM11 completed within the requested 0.2-degree
+observation tolerance, followed by accepted stop and confirmed disable. This is not
+an absolute-accuracy test; after disable the measured position changed. Manual
+rotation/direction and a second device remain pending. See the acceptance report.
+It prepares, zeros, enables, moves, observes, explicitly stops and disables on the
+successful path. Failure does not trigger unrequested motor commands. Manual
+rotation and subsequent position reading remain a separate safe operator step.
+Encoder resolution and a tolerance setting do not guarantee absolute accuracy.
+One 42D has read-only evidence; display v1.0.9 is user-reported, version read times
+out, direction and second motor/57D remain unverified.
+
 [Deutsche Dokumentation](README_de.md)
 
 ## Status

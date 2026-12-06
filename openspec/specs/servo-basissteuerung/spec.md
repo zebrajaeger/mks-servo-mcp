@@ -1,8 +1,11 @@
-## ADDED Requirements
+# servo-basissteuerung Specification
 
+## Purpose
+TBD - created by archiving change mcp-basissteuerung. Update Purpose after archive.
+## Requirements
 ### Requirement: Explizite Vorbereitung des Busbetriebs
 
-`prepare_device` SHALL einen ausdrücklich gewählten Busmodus setzen, Antworten aktivieren und aktive Meldungen deaktivieren. Es SHALL Schritte und Teilergebnisse offenlegen und SHALL Enable, Strom, Nullpunkt und Schutzparameter unverändert lassen. Verändernde Basisoperationen SHALL einen bestätigten Buszustand verlangen, statt still selbst umzuschalten.
+`prepare_device` SHALL einen ausdrücklich gewählten Busmodus setzen, Antworten aktivieren und aktive Meldungen deaktivieren. Es SHALL Schritte und Teilergebnisse offenlegen und SHALL keine Enable-, Strom-, Nullpunkt- oder Schutzbefehle senden. Es SHALL Enable vor und nach erfolgreicher Vorbereitung lesen und Änderungen offenlegen; der physische Enable-Zustand kann sich durch den Moduswechsel ändern und SHALL nicht als unverändert garantiert werden. Verändernde Basisoperationen SHALL einen bestätigten Buszustand verlangen, statt still selbst umzuschalten.
 
 #### Scenario: Gerät noch im Pulsmodus
 - **WHEN** eine Fahrt ohne bestätigte Vorbereitung angefordert wird
@@ -75,3 +78,4 @@ Fahrten SHALL standardmäßig nach bestätigter Geräteannahme als `accepted` zu
 #### Scenario: Stopp bei desynchronisiertem Bus
 - **WHEN** nach einem Timeout keine bestätigte Buskommunikation möglich ist
 - **THEN** behauptet das Werkzeug weder gesendeten noch erfolgreichen Stopp und weist auf den unbekannten mechanischen Zustand hin.
+

@@ -40,6 +40,13 @@ Englische Toolnamen und Schemas, deutsche Projektdokumentation. Der erste Werkze
 
 `prepare_device` ist der einzige implizit mehrere Konfigurationsschreibvorgänge zusammenfassende Basisaufruf. Er benennt jeden geplanten und ausgeführten Schritt, verändert weder Enable, Strom, Nullpunkt noch Schutzparameter und behauptet keine atomare Transaktion. Der Server stellt bei späteren Tools keine Betriebsart stillschweigend um. Eine nicht lesbare oder unbestätigte Vorbereitung führt zu einem klaren Vorbedingungsfehler für Schreiboperationen; lesende Abfragen bleiben nutzbar.
 
+Hardwarekorrektur nach Nutzerfreigabe: „verändert weder Enable“ bezeichnet ausschließlich
+das Verbot eines Enable-Schreibbefehls durch Vorbereitung, nicht eine Garantie des
+physischen Enable-Zustands bei Moduswechsel. Enable wird vorher/nachher gelesen
+und eine Änderung ausgewiesen. Das ausdrücklich freigegebene Akzeptanzskript
+deaktiviert nach Vorbereitung gezielt und bestätigt Disable vor dem Nullsetzen.
+Die Nullprüfung bleibt exakt; Abweichung wird mit Rohwert gemeldet, ohne Referenz.
+
 ### Nullpunkt und Winkel
 
 `set_zero` sendet nach expliziter Bestätigung `0x92`, liest danach `0x31` und legt eine Referenzgeneration für diese Verbindung an. Es ist kein physisches Homing und löst keine gewollte Bewegung aus. Absolute Fahrten werden ohne diesen bestätigten Sitzungsbezug abgelehnt; der Fehler verweist auf `set_zero`, statt ungefragt zu nullen. Nach Serverneustart, Wiederverbindung, bekanntem Gerätereset oder unklarem Wartungsergebnis wird die Referenz ungültig. Eine unbemerkte externe Stromunterbrechung kann das Protokoll nicht immer beweisen; diese Grenze ist dokumentiert.

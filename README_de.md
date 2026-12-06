@@ -1,5 +1,71 @@
 # MKS Servo MCP
 
+## MCP-Basissteuerung (aktueller Stand)
+
+Elf Werkzeuge sind jetzt ausschließlich über stdio implementiert: `list_devices`,
+`get_device_info`, `get_status`, `get_position`, `prepare_device`, `set_enabled`,
+`set_zero`, `move_absolute`, `move_relative`, `stop`, `reconnect_bus`. Dieser Abschnitt
+ersetzt die historischen Fundamentaussagen unten. Für diesen Change wurde keine
+reale Bewegung validiert; erweiterte Gerätekonfiguration bleibt geplant.
+
+Start mit `node dist/cli.js --config devices.json`. Ohne Konfiguration bleibt die
+Geräteliste leer; Start und Auflistung öffnen keine Ports. Beispiel:
+
+```json
+{
+  "buses": { "main": { "port": "COM11", "baudRate": 38400, "timeoutMs": 1000 } },
+  "devices": { "left": { "bus": "main", "address": 1 } }
+}
+```
+
+Bus-IDs und Gerätealiase sind eindeutig; COM10 für diesen Aufbau nicht konfigurieren.
+Zweites Gerät erst nach eindeutiger Adressvergabe ergänzen; es ist nicht angeschlossen.
+Optionales `expectedModel` ist Metadatum, kein Nachweis erkannter Kompatibilität;
+Modell/Firmware muss der Betreiber prüfen. Gerätefehler beenden nicht den MCP-Server.
+
+Expliziter Ablauf: `prepare_device({device:"left",mode:"SR_vFOC"})` setzt Busmodus,
+Antworten an, aktive Meldungen aus und liest beides zurück. Kein Enable, Nullpunkt,
+Strom- oder Schutzbefehl. Teilerfolge werden offengelegt.
+Hinweis: Kein Enable-Befehl bedeutet nicht unveränderten physischen Enable-Zustand
+beim Moduswechsel. Enable vorher/nachher wird ausgewiesen. Bei Bedarf ausdrücklich
+deaktivieren und vor Nullsetzen bestätigen; das Akzeptanzskript tut dies jetzt.
+Exaktes Null-Nachlesen scheiterte zuvor freigegeben und gelang deaktiviert.
+
+Danach setzt
+`set_zero({device:"left",confirm:true})` den logischen Nullpunkt mit Nachlesen,
+kein physisches Homing. `set_enabled({device:"left",enabled:true})` gibt explizit frei.
+`move_absolute` verlangt `positionDegrees`, `move_relative` `deltaDegrees`; beide
+`speedRpm` (ganzzahlig 1..3000) und `acceleration` (Gerätecode 0..255). Grad werden
+auf Encoderkoordinaten gerundet, Halbwerte vom Nullpunkt weg, signed int32 ohne
+Modulo. Angeforderter/kodierter Winkel und Quantisierung stehen im Ergebnis.
+Absolute Fahrten verlangen bestätigten Sitzungsnullpunkt; Recovery/Neustart
+entwertet ihn. Unbemerkte externe Geräteresets sind nicht immer erkennbar.
+
+Standardergebnis ist `accepted`, nicht Zielerreichung. Optionales
+`wait:{timeoutMs:10000,toleranceDegrees:0.2}` beobachtet Position und Stillstand;
+nur beobachtete Ankunft ergibt `completed`. Ablehnung, Grenze und unbekannte
+Ausführung bleiben getrennt. Neue Fahrt löst alte Beobachtung ab. Abbruch,
+Timeout und Serverende **stoppen/deaktivieren den Motor nicht automatisch**;
+Bewegung kann weiterlaufen. `stop` verlangt `mode:"decelerate"` mit Beschleunigung
+1..255 oder `mode:"immediate"`; Priorität nach offener Anfrage ist kein echtzeitfähiger
+Hardware-Not-Aus. Hersteller warnt vor unmittelbarem Stopp über 1000 RPM.
+Ein gestörter Bus kann Stopp verhindern; vorhandener Geräteheartbeat bleibt unangetastet.
+
+Separates Checkout-Skript `test:hardware:motion` verlangt Port, Adresse, degrees,
+speed-rpm, acceleration und `--approve-motion-and-configuration`. Vorher genaue
+Mechanik und Modus-/Antwort-/Nullpunkt-/Enable-Änderungen freigeben lassen.
+Akzeptanzgrenzen 10 Grad/10 RPM gelten nur im Skript, nicht global im Treiber.
+Ein freigegebener +5-Grad-/5-RPM-Lauf auf COM11 wurde innerhalb gewählter 0,2-Grad-
+Beobachtungstoleranz abgeschlossen, danach Stopp angenommen und Disable bestätigt.
+Kein absoluter Genauigkeitsnachweis: nach Disable änderte sich der Messwert.
+Manuelles Verdrehen/Drehrichtungsnachweis und zweites Gerät bleiben offen.
+Erfolgsablauf: vorbereiten, nullen, freigeben, fahren, beobachten, ausdrücklich
+stoppen und deaktivieren. Fehler senden keine unbestellten Motorbefehle.
+Manuelles Verdrehen und Nachlesen bleiben gesonderter sicherer Bedienerschritt.
+Auflösung/Toleranz beweisen keine absolute Genauigkeit. Ein 42D ist lesend geprüft;
+Display v1.0.9 nutzerseitig beobachtet, Versionslesen ohne Antwort, Drehrichtung,
+zweiter Motor und 57D ungeprüft.
+
 [English documentation](README.md)
 
 ## Projektstatus

@@ -1,4 +1,7 @@
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'vitest';
@@ -12,7 +15,8 @@ test('tarball contains only runtime files and starts with production dependencie
     }[];
     if (!packed) throw new Error('npm pack returned no package');
     const files = packed.files.map((file) => file.path).sort();
-    expect(files).toEqual(['README.md', 'README_de.md', 'dist/cli.js', 'dist/device/diagnostics.js', 'dist/device/servo.js',
+    expect(files).toEqual(['README.md', 'README_de.md', 'dist/cli.js', 'dist/device/diagnostics.js',
+      'dist/device/motion.js', 'dist/device/registry.js', 'dist/device/servo.js',
       'dist/mcp/server.js', 'dist/protocol/codec.js', 'dist/protocol/parser.js',
       'dist/transport/bus.js', 'dist/transport/memory.js', 'dist/transport/serial.js',
       'dist/transport/types.js', 'package.json']);
@@ -33,6 +37,39 @@ test('tarball contains only runtime files and starts with production dependencie
     const entry = resolve(packageRoot, manifest.bin['mks-servo-mcp']!);
     expect(readFileSync(entry, 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
     await initializeCli(entry, destination);
+    // Test-owned Node loader replaces serialport before the packed CLI imports it.
+    // No production CLI flag/environment variable can activate this peer.
+    const preload = join(temporary, 'serial-peer.mjs');
+    const configuration = join(temporary, 'devices.json');
+    writeFileSync(configuration, JSON.stringify({ buses: { a: { port: 'test-only', baudRate: 38400 } },
+      devices: { motor: { bus: 'a', address: 1 } } }));
+    const peerSource = `import {EventEmitter} from 'node:events';
+      export class SerialPort extends EventEmitter {
+        isOpen=false; constructor(){super();}
+        open(cb){this.isOpen=true;cb();} close(cb){this.isOpen=false;cb();}
+        drain(cb){cb();} write(bytes,cb){cb();
+          if(bytes[2]!==49)throw new Error('Unexpected non-position command');
+          const b=Buffer.from([251,1,49,0,0,0,0,64,0]);
+          const sum=[...b].reduce((a,v)=>(a+v)&255,0);
+          queueMicrotask(()=>this.emit('data',Buffer.concat([b,Buffer.from([sum])])));
+        }
+      }`;
+    writeFileSync(preload, `import {registerHooks} from 'node:module';
+      registerHooks({resolve(specifier,context,next){
+        if(specifier==='serialport')return {url:${JSON.stringify('data:text/javascript,' + encodeURIComponent(peerSource))},shortCircuit:true};
+        return next(specifier,context);
+      }});`);
+    const client = new Client({ name: 'packed-device-test', version: '1' });
+    const transport = new StdioClientTransport({ command: process.execPath,
+      args: ['--import', pathToFileURL(preload).href, entry, '--config', configuration], cwd: destination, stderr: 'pipe' });
+    try {
+      await client.connect(transport);
+      expect((await client.listTools()).tools).toHaveLength(11);
+      expect((await client.callTool({ name: 'get_position', arguments: { device: 'motor' } })).structuredContent)
+        .toMatchObject({ raw: '16384', degrees: 360 });
+      expect((await client.callTool({ name: 'get_position', arguments: { device: 'missing' } })).structuredContent)
+        .toMatchObject({ error: { code: 'unknown_device', executionState: 'not_sent' } });
+    } finally { await client.close(); }
   } finally {
     rmSync(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

@@ -13,6 +13,8 @@
     "dist/mcp/server.js",
     "dist/device/servo.js",
     "dist/device/diagnostics.js",
+    "dist/device/registry.js",
+    "dist/device/motion.js",
     "dist/protocol/codec.js",
     "dist/protocol/parser.js",
     "dist/transport/types.js",
@@ -31,7 +33,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude test/package.test.ts",
     "test:package": "npm run build && vitest run test/package.test.ts",
-    "test:hardware:read": "node scripts/hardware-read.mjs"
+    "test:hardware:read": "node scripts/hardware-read.mjs",
+    "test:hardware:motion": "node scripts/hardware-motion.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

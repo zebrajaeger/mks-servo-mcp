@@ -18,7 +18,7 @@ test('importing the server opens no listener and starts no process', async () =>
   expect(child).not.toHaveBeenCalled();
 });
 
-test('initializes through MCP without advertising motor tools', async () => {
+test('initializes through MCP with explicitly configured tools', async () => {
   const server = createServer();
   const client = new Client({ name: 'foundation-test', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -26,7 +26,7 @@ test('initializes through MCP without advertising motor tools', async () => {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
     expect(client.getServerVersion()?.name).toBe('mks-servo-mcp');
-    expect(client.getServerCapabilities()?.tools).toBeUndefined();
+    expect(client.getServerCapabilities()?.tools).toBeDefined();
   } finally {
     await client.close();
     await server.close();

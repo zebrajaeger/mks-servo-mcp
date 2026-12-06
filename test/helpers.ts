@@ -29,7 +29,7 @@ export async function initializeCli(entry: string, cwd = process.cwd()): Promise
 
 function expectInitialized(client: Client): void {
   if (client.getServerVersion()?.name !== 'mks-servo-mcp') throw new Error('Invalid server identity');
-  if (client.getServerCapabilities()?.tools) throw new Error('Unexpected motor tools');
+  if (!client.getServerCapabilities()?.tools) throw new Error('Missing device tools');
 }
 
 export async function runCli(entry: string, args: string[] = []) {

@@ -35,15 +35,29 @@ export class Bus {
   readonly events: Frame[] = [];
   get issues(): readonly string[] { return this.parser.issues; }
   private state: 'closed' | 'ready' | 'fault' = 'closed';
-  private tail: Promise<unknown> = Promise.resolve();
+  private busy = false;
+  private readonly queue: { run: () => void; priority: boolean }[] = [];
+  private pump(): void {
+    if (this.busy) return;
+    const item = this.queue.shift();
+    if (item) { this.busy = true; item.run(); }
+  }
   private pending: Pending | undefined;
   private unsubscribe: (() => void)[] = [];
   private generation = 0;
+  get connectionGeneration(): number { return this.generation; }
+  get ready(): boolean { return this.state === 'ready'; }
   private recovering = false;
+  private opening: Promise<void> | undefined;
   constructor(private readonly transport: Transport, readonly timeoutMs = 500) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('finite positive deadline required');
   }
   async open(): Promise<void> {
+    if (this.opening) return this.opening;
+    this.opening = this.openOnce();
+    try { await this.opening; } finally { this.opening = undefined; }
+  }
+  private async openOnce(): Promise<void> {
     if (this.state === 'ready') return;
     if (this.state === 'fault') throw new CommunicationError('not-ready', 'explicit recovery required');
     this.unsubscribe = [this.transport.onData(bytes => this.receive(bytes)),
@@ -56,6 +70,7 @@ export class Bus {
   }
   private detach(): void { for (const fn of this.unsubscribe) fn(); this.unsubscribe = []; }
   private fault(error: Error): void {
+    this.generation++;
     this.state = 'fault';
     if (this.pending) {
       clearTimeout(this.pending.timer); this.pending.reject(error); this.pending = undefined;
@@ -65,7 +80,8 @@ export class Bus {
     if (this.state !== 'ready') return;
     for (const frame of this.parser.push(bytes)) {
       const p = this.pending;
-      if (p && frame.kind === 'response' && frame.address === p.address && frame.command === p.command) {
+      const motionAcceptance = [0xf4, 0xf5].includes(frame.command) && [0, 1, 3, 5].includes(frame.payload[0]!);
+      if (p && (frame.kind === 'response' || motionAcceptance) && frame.address === p.address && frame.command === p.command) {
         clearTimeout(p.timer); this.pending = undefined; p.resolve(frame);
       } else {
         this.events.push(frame);
@@ -73,21 +89,28 @@ export class Bus {
       }
     }
   }
-  request(address: number, command: number, payload = Buffer.alloc(0), responseCommand = command): Promise<Frame> {
+  request(address: number, command: number, payload = Buffer.alloc(0), responseCommand = command, responseLength?: number, priority = false): Promise<Frame> {
     const bytes = encodeRequest(address, command, payload);
     const generation = this.generation;
-    const run = this.tail.then(() => {
+    const execute = async () => {
       if (this.state !== 'ready' || generation !== this.generation) throw new CommunicationError('not-ready', 'bus not ready');
       return new Promise<Frame>((resolve, reject) => {
+        this.parser.expectedLength = responseLength === undefined ? undefined : { command: responseCommand, length: responseLength };
         const timer = setTimeout(() => this.fault(new CommunicationError('timeout', 'response deadline exceeded')), this.timeoutMs);
         this.pending = { address, command: responseCommand, resolve, reject, timer };
         void this.transport.write(bytes).catch(cause => {
           this.fault(new CommunicationError('port', 'port write failed', { cause }));
         });
       });
+    };
+    return new Promise<Frame>((resolve, reject) => {
+      const item = { priority, run: () => {
+        void execute().then(resolve, reject).finally(() => { this.busy = false; this.pump(); });
+      } };
+      const index = priority ? this.queue.findIndex(entry => !entry.priority) : -1;
+      if (index < 0) this.queue.push(item); else this.queue.splice(index, 0, item);
+      this.pump();
     });
-    this.tail = run.catch(() => undefined);
-    return run;
   }
   async recover(quietMs = 100, maximumMs = 2000): Promise<void> {
     if (this.recovering) throw new CommunicationError('not-ready', 'recovery already running');
